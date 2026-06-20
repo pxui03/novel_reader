@@ -30,7 +30,10 @@ export function SyncCenter({ onClose }: { onClose: () => void }) {
     backend.platformName().then(async value => {
       setPlatform(value);
       if (value === "windows") { setHost(await backend.syncHostStatus()); setDevices(await backend.listSyncDevices()); }
-      if (value === "android") void discover();
+      if (value === "android") {
+        void discover();
+        backend.listSyncConflicts().then(setConflicts).catch(() => undefined);
+      }
     }).catch(error => setMessage(String(error)));
   }, []);
 
