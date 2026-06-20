@@ -6,7 +6,7 @@ use std::{
 use chrono::Utc;
 use rand::Rng;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     app::{AppError, AppResult},
@@ -17,7 +17,7 @@ use super::{
     auth::sign,
     host::{PairResponse, SnapshotResponse},
     protocol::ProgressDto,
-    repository::ApplyResult,
+    repository::{ApplyResult, ConflictChoice, ConflictRecord},
 };
 
 #[derive(Debug, Serialize)]
@@ -274,4 +274,97 @@ pub(crate) async fn sync_now(
         params![result.synced_at, host_id],
     )?;
     Ok(result)
+}
+
+fn paired_context(conn: &Connection) -> AppResult<(String, String, String)> {
+    let (host_id, address): (String, String) = conn
+        .query_row(
+            "SELECT host_id,address FROM paired_hosts ORDER BY paired_at DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::Message("尚未配对 Windows 主机".into()))?;
+    Ok((host_id, address, device_id(conn)?))
+}
+
+async fn signed_post<T: Serialize, R: DeserializeOwned>(
+    address: &str,
+    path: &str,
+    device_id: &str,
+    secret: &str,
+    payload: &T,
+) -> AppResult<R> {
+    let body = serde_json::to_vec(payload).map_err(|error| AppError::Message(error.to_string()))?;
+    let timestamp = Utc::now().timestamp();
+    let mut nonce_bytes = [0u8; 16];
+    rand::rng().fill(&mut nonce_bytes);
+    let nonce = hex::encode(nonce_bytes);
+    let signature = sign(secret.as_bytes(), "POST", path, timestamp, &nonce, &body);
+    let response = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()?
+        .post(format!("{address}{path}"))
+        .header("content-type", "application/json")
+        .header("x-mimo-device", device_id)
+        .header("x-mimo-timestamp", timestamp.to_string())
+        .header("x-mimo-nonce", nonce)
+        .header("x-mimo-signature", signature)
+        .body(body)
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Err(AppError::Message(format!(
+            "同步请求失败：{}",
+            response.text().await.unwrap_or_default()
+        )));
+    }
+    Ok(response.json().await?)
+}
+
+pub(crate) async fn list_remote_conflicts(
+    db: Arc<Mutex<Connection>>,
+    credentials: PlatformCredentials,
+) -> AppResult<Vec<ConflictRecord>> {
+    let (host_id, address, device_id) = paired_context(&db.lock().unwrap())?;
+    let secret = credentials
+        .get(&format!("sync-host-{host_id}"))?
+        .ok_or_else(|| AppError::Message("主机密钥已丢失，请重新配对".into()))?;
+    signed_post(
+        &address,
+        "/v1/conflicts",
+        &device_id,
+        &secret,
+        &serde_json::json!({}),
+    )
+    .await
+}
+
+pub(crate) async fn resolve_remote_conflict(
+    db: Arc<Mutex<Connection>>,
+    credentials: PlatformCredentials,
+    conflict_id: String,
+    choice: ConflictChoice,
+) -> AppResult<()> {
+    let (host_id, address, device_id) = paired_context(&db.lock().unwrap())?;
+    let secret = credentials
+        .get(&format!("sync-host-{host_id}"))?
+        .ok_or_else(|| AppError::Message("主机密钥已丢失，请重新配对".into()))?;
+    let snapshot: SnapshotResponse = signed_post(
+        &address,
+        "/v1/conflicts/resolve",
+        &device_id,
+        &secret,
+        &serde_json::json!({"conflictId":conflict_id,"choice":choice}),
+    )
+    .await?;
+    let remote = snapshot
+        .progress
+        .ok_or_else(|| AppError::Message("主机没有返回最终阅读位置".into()))?;
+    let conn = db.lock().unwrap();
+    let (book_id,chapter_id):(i64,i64)=conn.query_row("SELECT b.id,c.id FROM books b JOIN chapters c ON c.book_id=b.id WHERE b.fingerprint=? AND c.fingerprint=?",params![remote.book_fingerprint,remote.chapter_fingerprint],|row|Ok((row.get(0)?,row.get(1)?)))?;
+    conn.execute(r#"INSERT INTO playback_state(book_id,chapter_id,paragraph_index,chapter_progress,reading_mode,segment_index,segment_time,speed,updated_at,sync_dirty,sync_base_revision)
+      VALUES(?,?,?,?,?,?,?,?,?,0,?) ON CONFLICT(book_id) DO UPDATE SET chapter_id=excluded.chapter_id,paragraph_index=excluded.paragraph_index,chapter_progress=excluded.chapter_progress,reading_mode=excluded.reading_mode,segment_index=excluded.segment_index,segment_time=excluded.segment_time,speed=excluded.speed,updated_at=excluded.updated_at,sync_dirty=0,sync_base_revision=excluded.sync_base_revision"#,
+      params![book_id,chapter_id,remote.paragraph_index,remote.chapter_progress,remote.reading_mode,remote.segment_index,remote.segment_time,remote.speed,remote.updated_at,snapshot.revision])?;
+    Ok(())
 }

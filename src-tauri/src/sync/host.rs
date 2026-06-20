@@ -12,14 +12,18 @@ use rand::Rng;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::{net::TcpListener, sync::oneshot};
+use tokio::{net::TcpListener, sync::broadcast};
 
 use crate::{
     platform::credentials::{CredentialStore, PlatformCredentials},
     sync::{
         auth::{verify, ReplayGuard},
+        discovery::run_responder,
         protocol::ProgressDto,
-        repository::{apply_client_progress, host_snapshot, ApplyResult},
+        repository::{
+            apply_client_progress, host_snapshot, list_conflicts, resolve_conflict, ApplyResult,
+            ConflictChoice, ConflictRecord,
+        },
     },
 };
 
@@ -87,7 +91,7 @@ pub(crate) struct PairingCode {
 
 struct RunningHost {
     port: u16,
-    shutdown: oneshot::Sender<()>,
+    shutdown: broadcast::Sender<()>,
 }
 
 pub(crate) struct SyncHostRuntime {
@@ -139,20 +143,29 @@ impl SyncHostRuntime {
             .local_addr()
             .map_err(|error| error.to_string())?
             .port();
-        let (shutdown, receiver) = oneshot::channel();
+        let (shutdown, _) = broadcast::channel(2);
+        let mut tcp_shutdown = shutdown.subscribe();
+        let discovery_shutdown = shutdown.subscribe();
         let app = Router::new()
             .route("/v1/info", get(info))
             .route("/v1/pair", post(pair))
             .route("/v1/progress", post(progress))
             .route("/v1/pull", post(pull))
+            .route("/v1/conflicts", post(conflicts))
+            .route("/v1/conflicts/resolve", post(resolve))
             .with_state(self.state.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(async {
-                    let _ = receiver.await;
+                .with_graceful_shutdown(async move {
+                    let _ = tcp_shutdown.recv().await;
                 })
                 .await;
         });
+        tokio::spawn(run_responder(
+            port,
+            self.state.host_id.clone(),
+            discovery_shutdown,
+        ));
         *running = Some(RunningHost { port, shutdown });
         Ok(self.status_for(Some(port)))
     }
@@ -461,6 +474,122 @@ async fn pull(
             progress: None,
             revision: 0,
         },
+    }))
+}
+
+fn authenticate_request(
+    state: &HostState,
+    headers: &HeaderMap,
+    body: &[u8],
+    path: &str,
+) -> Result<(), HttpError> {
+    let get = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+            .ok_or_else(|| http_error(StatusCode::UNAUTHORIZED, "signature", "缺少签名信息"))
+    };
+    let device_id = get("x-mimo-device")?;
+    let timestamp: i64 = get("x-mimo-timestamp")?
+        .parse()
+        .map_err(|_| http_error(StatusCode::UNAUTHORIZED, "timestamp", "时间戳无效"))?;
+    let nonce = get("x-mimo-nonce")?;
+    let signature = get("x-mimo-signature")?;
+    let active = state
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT revoked_at IS NULL FROM paired_devices WHERE device_id=?",
+            [&device_id],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()
+        .map_err(|_| {
+            http_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "database",
+                "设备验证失败",
+            )
+        })?
+        .unwrap_or(false);
+    if !active {
+        return Err(http_error(
+            StatusCode::UNAUTHORIZED,
+            "device",
+            "设备未配对或已撤销",
+        ));
+    }
+    let secret = state
+        .credentials
+        .get(&format!("sync-device-{device_id}"))
+        .map_err(|_| http_error(StatusCode::UNAUTHORIZED, "device", "设备密钥不可用"))?
+        .ok_or_else(|| http_error(StatusCode::UNAUTHORIZED, "device", "设备密钥不存在"))?;
+    if !verify(
+        secret.as_bytes(),
+        "POST",
+        path,
+        timestamp,
+        &nonce,
+        body,
+        &signature,
+    ) || !state.replay.lock().unwrap().accept(
+        &device_id,
+        &nonce,
+        timestamp,
+        Utc::now().timestamp(),
+    ) {
+        return Err(http_error(
+            StatusCode::UNAUTHORIZED,
+            "signature",
+            "签名无效或请求重复",
+        ));
+    }
+    Ok(())
+}
+
+async fn conflicts(
+    State(state): State<HostState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Vec<ConflictRecord>>, HttpError> {
+    authenticate_request(&state, &headers, &body, "/v1/conflicts")?;
+    Ok(Json(list_conflicts(&state.db.lock().unwrap()).map_err(
+        |_| {
+            http_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "database",
+                "无法读取冲突",
+            )
+        },
+    )?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResolveRequest {
+    conflict_id: String,
+    choice: ConflictChoice,
+}
+
+async fn resolve(
+    State(state): State<HostState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<SnapshotResponse>, HttpError> {
+    authenticate_request(&state, &headers, &body, "/v1/conflicts/resolve")?;
+    let request: ResolveRequest = serde_json::from_slice(&body)
+        .map_err(|_| http_error(StatusCode::BAD_REQUEST, "json", "请求格式无效"))?;
+    let (progress, revision) = resolve_conflict(
+        &mut state.db.lock().unwrap(),
+        &request.conflict_id,
+        request.choice,
+    )
+    .map_err(|_| http_error(StatusCode::BAD_REQUEST, "conflict", "无法解决冲突"))?;
+    Ok(Json(SnapshotResponse {
+        progress: Some(progress),
+        revision,
     }))
 }
 

@@ -28,8 +28,13 @@ use crate::{
     },
     platform::credentials::{CredentialStore, PlatformCredentials},
     sync::{
-        client::{pair_with_host, sync_now, ClientSyncResult},
+        client::{
+            list_remote_conflicts, pair_with_host, resolve_remote_conflict, sync_now,
+            ClientSyncResult,
+        },
+        discovery::{discover_hosts, DiscoveredHost},
         host::{HostStatus, PairingCode, SyncHostRuntime},
+        repository::{list_devices, revoke_device, ConflictChoice, ConflictRecord, PairedDevice},
     },
 };
 
@@ -361,6 +366,53 @@ async fn sync_progress_now(
     credentials: State<'_, PlatformCredentials>,
 ) -> AppResult<ClientSyncResult> {
     sync_now(state.db.clone(), credentials.inner().clone()).await
+}
+
+#[tauri::command]
+async fn discover_sync_hosts() -> AppResult<Vec<DiscoveredHost>> {
+    discover_hosts()
+        .await
+        .map_err(|error| AppError::Message(format!("局域网发现失败：{error}")))
+}
+
+#[tauri::command]
+async fn list_sync_conflicts(
+    state: State<'_, AppState>,
+    credentials: State<'_, PlatformCredentials>,
+) -> AppResult<Vec<ConflictRecord>> {
+    list_remote_conflicts(state.db.clone(), credentials.inner().clone()).await
+}
+
+#[tauri::command]
+async fn resolve_sync_conflict(
+    conflict_id: String,
+    choice: ConflictChoice,
+    state: State<'_, AppState>,
+    credentials: State<'_, PlatformCredentials>,
+) -> AppResult<()> {
+    resolve_remote_conflict(
+        state.db.clone(),
+        credentials.inner().clone(),
+        conflict_id,
+        choice,
+    )
+    .await
+}
+
+#[tauri::command]
+fn list_sync_devices(state: State<'_, AppState>) -> AppResult<Vec<PairedDevice>> {
+    list_devices(&state.db.lock().unwrap())
+}
+
+#[tauri::command]
+fn revoke_sync_device(
+    device_id: String,
+    state: State<'_, AppState>,
+    credentials: State<'_, PlatformCredentials>,
+) -> AppResult<()> {
+    revoke_device(&state.db.lock().unwrap(), &device_id)?;
+    credentials.delete(&format!("sync-device-{device_id}"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1639,6 +1691,11 @@ pub fn run() {
             create_sync_pairing_code,
             pair_sync_host,
             sync_progress_now,
+            discover_sync_hosts,
+            list_sync_conflicts,
+            resolve_sync_conflict,
+            list_sync_devices,
+            revoke_sync_device,
             reparse_book,
             delete_book,
             get_chapters,
