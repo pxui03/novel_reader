@@ -13,6 +13,7 @@ import { useAdaptiveLayout } from "./hooks/useAdaptiveLayout";
 import { BottomNavigation } from "./features/navigation/BottomNavigation";
 import { NavigationRail } from "./features/navigation/NavigationRail";
 import { SyncCenter } from "./features/sync/SyncCenter";
+import { shouldSyncOnVisibility } from "./features/sync/sync-state";
 
 const VOICES: Voice[] = ["冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"];
 type ReadingMode = "scroll" | "page";
@@ -96,6 +97,15 @@ function App() {
         setStatus("交互测试模式");
       } else setStatus("网页预览模式 · 桌面版将连接本地书库");
     });
+  }, [refreshBooks]);
+
+  useEffect(() => {
+    const syncOnForeground = () => {
+      if (!shouldSyncOnVisibility(document.visibilityState)) return;
+      backend.syncProgressNow().then(refreshBooks).catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", syncOnForeground);
+    return () => document.removeEventListener("visibilitychange", syncOnForeground);
   }, [refreshBooks]);
 
   useEffect(() => {
