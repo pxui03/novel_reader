@@ -409,7 +409,7 @@ function App() {
       </main> : books.length > 0 && <main className="welcome-reader"><div className="big-quote">“</div><h2>挑一本书，<br/>让文字开始呼吸。</h2><p>所有书籍与进度只保存在这台电脑上。</p></main>}
 
       {settingsOpen && <SettingsPanel settings={settings} setSettings={setSettings} hasKey={hasKey} onKeySaved={() => setHasKey(true)} onClose={() => setSettingsOpen(false)}/>} 
-      {syncOpen && <SyncCenter onClose={() => setSyncOpen(false)}/>} 
+      {syncOpen && <SyncCenter onClose={() => setSyncOpen(false)}/>}
       {bookmarksOpen && <div className="modal-backdrop bookmark-backdrop" onMouseDown={e => e.currentTarget === e.target && setBookmarksOpen(false)}><section className="bookmark-sheet" role="dialog" aria-modal="true" aria-labelledby="bookmark-title">
         <header><div><p className="eyebrow">MARGINALIA</p><h2 id="bookmark-title">我的书签</h2></div><button className="icon-button" onClick={() => setBookmarksOpen(false)} aria-label="关闭书签"><X/></button></header>
         <div className="bookmark-list">{bookmarks.map(mark => { const target = chapters.find(c => c.id === mark.chapterId); return <div className="bookmark-item" key={mark.id}><button onClick={() => { if (target) chooseChapter(target, Number(mark.offset)); setBookmarksOpen(false); }}><BookmarkIcon size={16}/><span><strong>{mark.label}</strong><small>{target?.title || "章节"} · {new Date(mark.createdAt).toLocaleDateString()}</small></span></button><button className="icon-button" aria-label={`删除书签${mark.label}`} onClick={async()=>{await backend.removeBookmark(mark.id);setBookmarks(x=>x.filter(m=>m.id!==mark.id));}}><Trash2 size={16}/></button></div>; })}
