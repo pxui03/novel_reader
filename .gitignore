@@ -1,0 +1,16 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+.vite/
+*.log
+.env
+.DS_Store
+.superpowers/
+.worktrees/
+.agents/
+skills-lock.json
+*.MP3
+*.mp3
+*.WAV
+*.wav
