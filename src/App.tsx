@@ -14,7 +14,7 @@ const VOICES: Voice[] = ["冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe",
 type ReadingMode = "scroll" | "page";
 const DEMO_MODE = import.meta.env.DEV && new URLSearchParams(location.search).has("reader-test");
 const DEMO_CHAPTERS: Chapter[] = [
-  { id: 101, bookId: 1, title: "第一章 雨停以前", position: 0, narrationInstruction: null, content: [
+  { id: 101, bookId: 1, title: "第一章 雨停以前", position: 0, narrationInstruction: null, fingerprint: null, content: [
     "雨从檐角落下来，沿着青石板的缝隙，慢慢汇成一条细流。",
     "林晚把书翻到折角处。她记得上次停在这里，也记得窗外那盏迟迟没有熄灭的灯。",
     "远处传来列车的声音，先是一点轻微的震动，而后穿过整座安静的城。",
@@ -31,7 +31,7 @@ const DEMO_CHAPTERS: Chapter[] = [
     "她合上书，披上外套，确认钥匙仍在口袋里。",
     "等雨停了，我们就出发。"
   ].join("\n\n") },
-  { id: 102, bookId: 1, title: "第二章 清晨来信", position: 1, narrationInstruction: null, content: "第二天清晨，信从门缝里滑了进来。\n\n信封上没有署名，只有一枚淡蓝色邮戳。" }
+  { id: 102, bookId: 1, title: "第二章 清晨来信", position: 1, narrationInstruction: null, fingerprint: null, content: "第二天清晨，信从门缝里滑了进来。\n\n信封上没有署名，只有一枚淡蓝色邮戳。" }
 ];
 
 function App() {
@@ -83,7 +83,7 @@ function App() {
       setSettings(merged); setHasKey(key); document.documentElement.dataset.theme = merged.theme;
     }).catch(() => {
       if (DEMO_MODE) {
-        const demoBook: Book = { id: 1, title: "雨停以前", author: "测试作者", coverData: null, format: "epub", chapterCount: 2, progress: .18, updatedAt: new Date().toISOString() };
+        const demoBook: Book = { id: 1, title: "雨停以前", author: "测试作者", coverData: null, format: "epub", chapterCount: 2, progress: .18, updatedAt: new Date().toISOString(), fingerprint: null };
         setBooks([demoBook]); setBook(demoBook); setChapters(DEMO_CHAPTERS); setChapter(DEMO_CHAPTERS[0]);
         setBookmarks([{ id: 1, bookId: 1, chapterId: 101, offset: 3, label: "第一章 · 第 4 段", createdAt: new Date().toISOString() }]);
         setStatus("交互测试模式");

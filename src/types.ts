@@ -1,11 +1,13 @@
 export type Book = {
   id: number; title: string; author: string | null; coverData: string | null;
   format: "txt" | "epub"; chapterCount: number; progress: number; updatedAt: string;
+  fingerprint: string | null;
 };
 
 export type Chapter = {
   id: number; bookId: number; title: string; position: number; content: string;
   narrationInstruction: string | null;
+  fingerprint: string | null;
 };
 
 export type Bookmark = { id: number; bookId: number; chapterId: number; offset: number; label: string; createdAt: string };
