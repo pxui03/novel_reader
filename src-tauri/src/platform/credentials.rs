@@ -73,6 +73,12 @@ struct CredentialGetResponse {
 }
 
 #[cfg(target_os = "android")]
+#[derive(Debug, Deserialize)]
+struct PickBookResponse {
+    path: Option<String>,
+}
+
+#[cfg(target_os = "android")]
 #[derive(Debug, Serialize)]
 struct CredentialPayload<'a> {
     account: &'a str,
@@ -120,6 +126,25 @@ impl CredentialStore for PlatformCredentials {
             )
             .map_err(|error| crate::app::AppError::Message(error.to_string()))?;
         Ok(())
+    }
+}
+
+impl PlatformCredentials {
+    #[cfg(target_os = "android")]
+    pub async fn pick_book(&self) -> AppResult<Option<String>> {
+        let response = self
+            .handle
+            .run_mobile_plugin_async::<PickBookResponse>("pickBook", ())
+            .await
+            .map_err(|error| crate::app::AppError::Message(error.to_string()))?;
+        Ok(response.path)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub async fn pick_book(&self) -> AppResult<Option<String>> {
+        Err(crate::app::AppError::Message(
+            "The native document picker is only available on Android".into(),
+        ))
     }
 }
 
@@ -174,7 +199,10 @@ mod tests {
     fn credentials_round_trip_without_entering_sqlite() {
         let store = MemoryStore(Mutex::new(HashMap::new()));
         store.set("mimo-api-key", "secret").unwrap();
-        assert_eq!(store.get("mimo-api-key").unwrap().as_deref(), Some("secret"));
+        assert_eq!(
+            store.get("mimo-api-key").unwrap().as_deref(),
+            Some("secret")
+        );
         store.delete("mimo-api-key").unwrap();
         assert_eq!(store.get("mimo-api-key").unwrap(), None);
     }

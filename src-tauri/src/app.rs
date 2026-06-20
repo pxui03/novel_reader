@@ -34,6 +34,7 @@ pub(crate) const SERVICE_NAME: &str = "mimo-novel-reader";
 const KEY_ACCOUNT: &str = "mimo-api-key";
 const TTS_MODEL: &str = "mimo-v2.5-tts";
 const SEGMENT_VERSION: &str = "v2-sentence-aligned";
+const MAX_BOOK_BYTES: usize = 200 * 1024 * 1024;
 
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum AppError {
@@ -260,28 +261,73 @@ fn import_book(path: String, state: State<AppState>) -> AppResult<Book> {
     if !source.is_file() {
         return Err(AppError::Message("找不到所选文件".into()));
     }
-    let extension = source
+    let bytes = fs::read(&source)?;
+    let mut conn = state.db.lock().unwrap();
+    import_book_bytes(
+        &mut conn,
+        &state.library_dir,
+        source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(""),
+        &bytes,
+    )
+}
+
+#[tauri::command]
+fn platform_name() -> &'static str {
+    if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "other"
+    }
+}
+
+#[tauri::command]
+async fn pick_android_book(
+    credentials: State<'_, PlatformCredentials>,
+) -> AppResult<Option<String>> {
+    credentials.pick_book().await
+}
+
+fn import_book_bytes(
+    conn: &mut Connection,
+    library_dir: &Path,
+    display_name: &str,
+    bytes: &[u8],
+) -> AppResult<Book> {
+    if bytes.len() > MAX_BOOK_BYTES {
+        return Err(AppError::Message("书籍文件不能超过 200 MiB".into()));
+    }
+    let display_path = Path::new(display_name);
+    let extension = display_path
         .extension()
-        .and_then(|x| x.to_str())
+        .and_then(|value| value.to_str())
         .unwrap_or("")
-        .to_lowercase();
+        .to_ascii_lowercase();
     if extension != "txt" && extension != "epub" {
         return Err(AppError::Message("仅支持 TXT 和 EPUB".into()));
     }
-    let bytes = fs::read(&source)?;
     let parsed = if extension == "txt" {
-        parse_txt(&source, &bytes)?
+        parse_txt(display_path, bytes)?
     } else {
-        parse_epub(&bytes)?
+        parse_epub(bytes)?
     };
     if parsed.chapters.is_empty() {
         return Err(AppError::Message("没有在文件中找到可阅读的正文".into()));
     }
-    let copied_name = format!("{}.{}", Uuid::new_v4(), extension);
-    let copied_path = state.library_dir.join(copied_name);
-    fs::write(&copied_path, &bytes)?;
-    let mut conn = state.db.lock().unwrap();
-    insert_parsed_book(&mut conn, &copied_path, &extension, &bytes, parsed)
+
+    let copied_path = library_dir.join(format!("{}.{}", Uuid::new_v4(), extension));
+    fs::write(&copied_path, bytes)?;
+    match insert_parsed_book(conn, &copied_path, &extension, bytes, parsed) {
+        Ok(book) => Ok(book),
+        Err(error) => {
+            let _ = fs::remove_file(copied_path);
+            Err(error)
+        }
+    }
 }
 
 #[tauri::command]
@@ -1376,6 +1422,28 @@ mod tests {
     }
 
     #[test]
+    fn imports_book_from_bytes_into_private_library() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("library");
+        fs::create_dir_all(&library).unwrap();
+        let mut conn = Connection::open(root.path().join("reader.sqlite3")).unwrap();
+        init_db(&conn).unwrap();
+
+        let book = import_book_bytes(
+            &mut conn,
+            &library,
+            "novel.txt",
+            "这是一段可以阅读的正文。".as_bytes(),
+        )
+        .unwrap();
+
+        assert_eq!(book.format, "txt");
+        assert_eq!(book.fingerprint.as_deref().unwrap().len(), 64);
+        assert_eq!(book.chapter_count, 1);
+        assert_eq!(fs::read_dir(&library).unwrap().count(), 1);
+    }
+
+    #[test]
     fn legacy_books_backfill_fingerprints_from_private_copies() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("legacy.txt");
@@ -1453,6 +1521,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_books,
             import_book,
+            platform_name,
+            pick_android_book,
             reparse_book,
             delete_book,
             get_chapters,

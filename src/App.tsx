@@ -217,7 +217,10 @@ function App() {
   }, [chapter, readingMode, paragraphs.length, saveReadingState]);
 
   const importBook = async () => {
-    const selected = await open({ multiple: false, filters: [{ name: "小说", extensions: ["txt", "epub"] }] });
+    const platform = DEMO_MODE ? "other" : await backend.platformName();
+    const selected = platform === "android"
+      ? await backend.pickAndroidBook()
+      : await open({ multiple: false, filters: [{ name: "小说", extensions: ["txt", "epub"] }] });
     if (!selected) return;
     setBusy(true); setStatus("正在整理书页…");
     try { const created = await backend.importBook(selected); await refreshBooks(); await selectBook(created); setStatus("已加入书架"); }

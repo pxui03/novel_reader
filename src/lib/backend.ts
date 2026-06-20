@@ -3,6 +3,8 @@ import type { AppSettings, Book, Bookmark, Chapter, PlaybackState, Segment } fro
 
 export const backend = {
   listBooks: () => invoke<Book[]>("list_books"),
+  platformName: () => invoke<"android" | "windows" | "other">("platform_name"),
+  pickAndroidBook: () => invoke<string | null>("pick_android_book"),
   importBook: (path: string) => invoke<Book>("import_book", { path }),
   reparseBook: (bookId: number) => invoke<void>("reparse_book", { bookId }),
   deleteBook: (bookId: number) => invoke<void>("delete_book", { bookId }),

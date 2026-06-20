@@ -2,9 +2,12 @@ package com.local.mimo
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.activity.result.ActivityResult
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -36,6 +39,43 @@ class CredentialArgs {
 class PlatformPlugin(private val activity: Activity) : Plugin(activity) {
   private val prefs by lazy {
     activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  }
+
+  @Command
+  fun pickBook(invoke: Invoke) {
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+      addCategory(Intent.CATEGORY_OPENABLE)
+      type = "*/*"
+      putExtra(
+        Intent.EXTRA_MIME_TYPES,
+        arrayOf("text/plain", "application/epub+zip", "application/octet-stream")
+      )
+    }
+    startActivityForResult(invoke, intent, "pickBookResult")
+  }
+
+  @ActivityCallback
+  fun pickBookResult(invoke: Invoke, result: ActivityResult) {
+    if (result.resultCode == Activity.RESULT_CANCELED) {
+      invoke.resolve(JSObject().apply { put("path", JSONObject.NULL) })
+      return
+    }
+    if (result.resultCode != Activity.RESULT_OK) {
+      invoke.reject("Unable to select the book", "book.pick")
+      return
+    }
+
+    try {
+      val uri = result.data?.data
+      if (uri == null) {
+        invoke.reject("The document picker did not return a file", "book.uri")
+        return
+      }
+      val path = DocumentImporter(activity).stage(uri)
+      invoke.resolve(JSObject().apply { put("path", path) })
+    } catch (ex: Exception) {
+      invoke.reject(ex.message ?: "Unable to import the selected book", "book.import", ex)
+    }
   }
 
   @Command
