@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Bookmark as BookmarkIcon, BookOpen, BookOpenText, ChevronLeft, ChevronRight, Clock3,
-  Download, Headphones, Library, Menu, Moon, MoreHorizontal, Pause, Play, Plus,
+  Download, Headphones, Menu, Moon, MoreHorizontal, Pause, Play, Plus,
   RefreshCw, Rows3, Search, Settings as SettingsIcon, SkipBack, SkipForward, Sun, Trash2, Volume2, X
 } from "lucide-react";
 import { backend } from "./lib/backend";
 import { player } from "./lib/audio";
 import type { AppSettings, Book, Bookmark, Chapter, PlaybackState, Segment, Voice } from "./types";
 import { DEFAULT_SETTINGS, PRESETS } from "./types";
+import { useAdaptiveLayout } from "./hooks/useAdaptiveLayout";
+import { BottomNavigation } from "./features/navigation/BottomNavigation";
+import { NavigationRail } from "./features/navigation/NavigationRail";
 
 const VOICES: Voice[] = ["冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"];
 type ReadingMode = "scroll" | "page";
@@ -35,6 +38,7 @@ const DEMO_CHAPTERS: Chapter[] = [
 ];
 
 function App() {
+  const adaptiveLayout = useAdaptiveLayout();
   const [books, setBooks] = useState<Book[]>([]);
   const [book, setBook] = useState<Book | null>(null);
   const [chapters, setChapters] = useState<Chapter[]>([]);
@@ -334,15 +338,15 @@ function App() {
   const filteredBooks = books.filter(b => `${b.title}${b.author || ""}`.toLowerCase().includes(query.toLowerCase()));
 
   return (
-    <div className="app-shell">
-      <aside className="library-rail" aria-label="书架导航">
-        <div className="brand" title="声笺"><span className="brand-mark">声</span><span>声笺</span></div>
-        <nav>
-          <button className="rail-button active" aria-label="书架"><Library size={20}/><span>书架</span></button>
-          <button className={`rail-button ${bookmarksOpen ? "active" : ""}`} aria-label="书签" onClick={() => setBookmarksOpen(true)}><BookmarkIcon size={20}/><span>书签</span><b>{bookmarks.length || ""}</b></button>
-        </nav>
-        <button className="rail-button settings-button" onClick={() => setSettingsOpen(true)} aria-label="设置"><SettingsIcon size={20}/><span>设置</span></button>
-      </aside>
+    <div className="app-shell" data-layout={adaptiveLayout}>
+      <NavigationRail
+        bookmarkCount={bookmarks.length}
+        bookmarksOpen={bookmarksOpen}
+        onBookmarks={() => setBookmarksOpen(true)}
+        onLibrary={() => { if (book) { saveReadingState(); void refreshBooks(); setBook(null); } }}
+        onSettings={() => setSettingsOpen(true)}
+        onSync={() => setStatus("正在寻找局域网设备…")}
+      />
 
       <section className={`books-panel ${book ? "has-reader" : ""}`}>
         <header className="panel-header"><div><p className="eyebrow">LOCAL LIBRARY</p><h1>我的书架</h1></div><button className="icon-button" onClick={importBook} disabled={busy} aria-label="导入小说"><Plus size={20}/></button></header>
@@ -404,6 +408,13 @@ function App() {
         </div>
       </section></div>}
       <div className="status-toast" role="status">{status}</div>
+      <BottomNavigation
+        bookmarksOpen={bookmarksOpen}
+        onBookmarks={() => setBookmarksOpen(true)}
+        onLibrary={() => { if (book) { saveReadingState(); void refreshBooks(); setBook(null); } }}
+        onSettings={() => setSettingsOpen(true)}
+        onSync={() => setStatus("正在寻找局域网设备…")}
+      />
     </div>
   );
 }
