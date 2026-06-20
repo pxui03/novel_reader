@@ -3,10 +3,14 @@ package com.local.mimo
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.activity.result.ActivityResult
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -35,10 +39,84 @@ class CredentialArgs {
   var value: String? = null
 }
 
+@InvokeArg
+class AudioDataArgs {
+  lateinit var data: String
+}
+
+@InvokeArg
+class AudioSegmentArgs {
+  var index: Int = 0
+}
+
+@InvokeArg
+class AudioSpeedArgs {
+  var speed: Float = 1.0f
+}
+
 @TauriPlugin
 class PlatformPlugin(private val activity: Activity) : Plugin(activity) {
   private val prefs by lazy {
     activity.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  }
+  private val audioEngine by lazy {
+    MimoAudioEngine(
+      activity,
+      onSegment = { index -> trigger("segmentChanged", JSObject().apply { put("index", index) }) },
+      onEnded = { trigger("playbackEnded", JSObject()) },
+    )
+  }
+
+  @Command
+  fun audioPlay(invoke: Invoke) {
+    requestNotificationPermissionIfNeeded()
+    audioEngine.play(resolve(invoke), reject(invoke, "Unable to start playback"))
+  }
+
+  @Command
+  fun audioPause(invoke: Invoke) {
+    audioEngine.pause(resolve(invoke), reject(invoke, "Unable to pause playback"))
+  }
+
+  @Command
+  fun audioClear(invoke: Invoke) {
+    audioEngine.clear(resolve(invoke), reject(invoke, "Unable to clear playback"))
+  }
+
+  @Command
+  fun audioPushBase64(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(AudioDataArgs::class.java)
+      audioEngine.pushBase64(args.data, resolve(invoke), reject(invoke, "Unable to queue audio"))
+    } catch (ex: Exception) {
+      invoke.reject("Invalid audio data", "audio.data", ex)
+    }
+  }
+
+  @Command
+  fun audioMarkSegment(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(AudioSegmentArgs::class.java)
+      audioEngine.markSegment(args.index, resolve(invoke), reject(invoke, "Unable to mark audio segment"))
+    } catch (ex: Exception) {
+      invoke.reject("Invalid segment marker", "audio.segment", ex)
+    }
+  }
+
+  @Command
+  fun audioFinish(invoke: Invoke) {
+    audioEngine.finish(resolve(invoke), reject(invoke, "Unable to finish the playback queue"))
+  }
+
+  @Command
+  fun audioSetSpeed(invoke: Invoke) {
+    try {
+      val args = invoke.parseArgs(AudioSpeedArgs::class.java)
+      require(args.speed in 0.5f..3.0f) { "Playback speed is out of range" }
+      audioEngine.setSpeed(args.speed, resolve(invoke), reject(invoke, "Unable to change playback speed"))
+    } catch (ex: Exception) {
+      invoke.reject(ex.message ?: "Invalid playback speed", "audio.speed", ex)
+    }
   }
 
   @Command
@@ -176,5 +254,24 @@ class PlatformPlugin(private val activity: Activity) : Plugin(activity) {
     val digest = MessageDigest.getInstance("SHA-256")
       .digest(account.toByteArray(StandardCharsets.UTF_8))
     return "credential_" + Base64.encodeToString(digest, Base64.NO_WRAP)
+  }
+
+  private fun resolve(invoke: Invoke): () -> Unit = { invoke.resolve() }
+
+  private fun reject(invoke: Invoke, message: String): (Exception) -> Unit = { error ->
+    invoke.reject(message, "audio.playback", error)
+  }
+
+  private fun requestNotificationPermissionIfNeeded() {
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      ContextCompat.checkSelfPermission(activity, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+      ActivityCompat.requestPermissions(
+        activity,
+        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+        7012,
+      )
+    }
   }
 }
