@@ -17,7 +17,7 @@ android {
     compileSdk = 36
     namespace = "com.local.mimo_novel_reader"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
+        manifestPlaceholders["usesCleartextTraffic"] = "true"
         applicationId = "com.local.mimo_novel_reader"
         minSdk = 29
         targetSdk = 36

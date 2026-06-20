@@ -16,11 +16,13 @@ pub trait CredentialStore: Send + Sync {
 }
 
 #[cfg(target_os = "android")]
+#[derive(Clone)]
 pub struct PlatformCredentials {
     handle: tauri::plugin::PluginHandle<Wry>,
 }
 
 #[cfg(not(target_os = "android"))]
+#[derive(Clone)]
 pub struct PlatformCredentials;
 
 pub fn init() -> tauri::plugin::TauriPlugin<Wry> {

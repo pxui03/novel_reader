@@ -5,6 +5,12 @@ export const backend = {
   listBooks: () => invoke<Book[]>("list_books"),
   platformName: () => invoke<"android" | "windows" | "other">("platform_name"),
   pickAndroidBook: () => invoke<string | null>("pick_android_book"),
+  startSyncHost: () => invoke<HostStatus>("start_sync_host"),
+  stopSyncHost: () => invoke<HostStatus>("stop_sync_host"),
+  syncHostStatus: () => invoke<HostStatus>("sync_host_status"),
+  createSyncPairingCode: () => invoke<{code:string;expiresAt:string}>("create_sync_pairing_code"),
+  pairSyncHost: (address: string, code: string) => invoke<void>("pair_sync_host", { address, code }),
+  syncProgressNow: () => invoke<SyncResult>("sync_progress_now"),
   importBook: (path: string) => invoke<Book>("import_book", { path }),
   reparseBook: (bookId: number) => invoke<void>("reparse_book", { bookId }),
   deleteBook: (bookId: number) => invoke<void>("delete_book", { bookId }),
@@ -34,3 +40,5 @@ export const backend = {
 };
 
 export type AudioEvent = { kind: "start" | "audio" | "done" | "error"; data?: string; cached?: boolean; message?: string };
+export type HostStatus = { enabled: boolean; port: number | null; hostId: string; address: string | null };
+export type SyncResult = { sent: number; applied: number; conflicts: number; skipped: number; syncedAt: string };

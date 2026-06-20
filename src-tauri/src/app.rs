@@ -3,7 +3,7 @@ use std::{
     fs,
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
@@ -27,6 +27,10 @@ use crate::{
         AudioEvent, Book, Bookmark, CacheStats, Chapter, ParsedBook, PlaybackState, TtsSegment,
     },
     platform::credentials::{CredentialStore, PlatformCredentials},
+    sync::{
+        client::{pair_with_host, sync_now, ClientSyncResult},
+        host::{HostStatus, PairingCode, SyncHostRuntime},
+    },
 };
 
 #[cfg(target_os = "windows")]
@@ -64,13 +68,13 @@ impl Serialize for AppError {
 
 pub(crate) type AppResult<T> = Result<T, AppError>;
 
-struct AppState {
-    db: Mutex<Connection>,
+pub(crate) struct AppState {
+    pub(crate) db: Arc<Mutex<Connection>>,
     library_dir: PathBuf,
     cache_dir: PathBuf,
 }
 
-fn init_db(conn: &Connection) -> AppResult<()> {
+pub(crate) fn init_db(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(
         r#"
         PRAGMA journal_mode=WAL;
@@ -102,6 +106,27 @@ fn init_db(conn: &Connection) -> AppResult<()> {
             last_accessed TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS paired_devices (
+            device_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
+            paired_at TEXT NOT NULL, last_seen_at TEXT, revoked_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS sync_progress (
+            book_fingerprint TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
+            progress_json TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sync_conflicts (
+            id TEXT PRIMARY KEY, book_fingerprint TEXT NOT NULL,
+            host_progress_json TEXT NOT NULL, client_progress_json TEXT NOT NULL,
+            created_at TEXT NOT NULL, resolved_at TEXT, resolution TEXT
+        );
+        CREATE TABLE IF NOT EXISTS sync_mutations (
+            mutation_id TEXT PRIMARY KEY, book_fingerprint TEXT NOT NULL,
+            revision INTEGER NOT NULL, applied_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS paired_hosts (
+            host_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
+            address TEXT NOT NULL, paired_at TEXT NOT NULL, last_sync_at TEXT
+        );
     "#,
     )?;
     // Forward-compatible local migration for databases created by early builds.
@@ -119,6 +144,18 @@ fn init_db(conn: &Connection) -> AppResult<()> {
     );
     let _ = conn.execute("ALTER TABLE books ADD COLUMN fingerprint TEXT", []);
     let _ = conn.execute("ALTER TABLE chapters ADD COLUMN fingerprint TEXT", []);
+    let _ = conn.execute(
+        "ALTER TABLE playback_state ADD COLUMN sync_dirty INTEGER NOT NULL DEFAULT 1",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE playback_state ADD COLUMN sync_base_revision INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE playback_state ADD COLUMN sync_mutation_id TEXT",
+        [],
+    );
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_books_fingerprint ON books(fingerprint) WHERE fingerprint IS NOT NULL", [])?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_chapters_fingerprint ON chapters(book_id,fingerprint)",
@@ -283,6 +320,47 @@ fn platform_name() -> &'static str {
     } else {
         "other"
     }
+}
+
+#[tauri::command]
+async fn start_sync_host(host: State<'_, SyncHostRuntime>) -> AppResult<HostStatus> {
+    if !cfg!(target_os = "windows") {
+        return Err(AppError::Message("同步主机只能在 Windows 端开启".into()));
+    }
+    host.start().await.map_err(AppError::Message)
+}
+
+#[tauri::command]
+async fn stop_sync_host(host: State<'_, SyncHostRuntime>) -> AppResult<HostStatus> {
+    Ok(host.stop().await)
+}
+
+#[tauri::command]
+async fn sync_host_status(host: State<'_, SyncHostRuntime>) -> AppResult<HostStatus> {
+    Ok(host.status().await)
+}
+
+#[tauri::command]
+fn create_sync_pairing_code(host: State<'_, SyncHostRuntime>) -> AppResult<PairingCode> {
+    Ok(host.create_pairing_code())
+}
+
+#[tauri::command]
+async fn pair_sync_host(
+    address: String,
+    code: String,
+    state: State<'_, AppState>,
+    credentials: State<'_, PlatformCredentials>,
+) -> AppResult<()> {
+    pair_with_host(state.db.clone(), credentials.inner().clone(), address, code).await
+}
+
+#[tauri::command]
+async fn sync_progress_now(
+    state: State<'_, AppState>,
+    credentials: State<'_, PlatformCredentials>,
+) -> AppResult<ClientSyncResult> {
+    sync_now(state.db.clone(), credentials.inner().clone()).await
 }
 
 #[tauri::command]
@@ -613,9 +691,9 @@ fn remove_bookmark(bookmark_id: i64, state: State<AppState>) -> AppResult<()> {
 
 #[tauri::command]
 fn save_playback_state(playback: PlaybackState, state: State<AppState>) -> AppResult<()> {
-    state.db.lock().unwrap().execute(r#"INSERT INTO playback_state(book_id,chapter_id,paragraph_index,chapter_progress,reading_mode,segment_index,segment_time,speed,updated_at) VALUES(?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(book_id) DO UPDATE SET chapter_id=excluded.chapter_id,paragraph_index=excluded.paragraph_index,chapter_progress=excluded.chapter_progress,reading_mode=excluded.reading_mode,segment_index=excluded.segment_index,segment_time=excluded.segment_time,speed=excluded.speed,updated_at=excluded.updated_at"#,
-      params![playback.book_id,playback.chapter_id,playback.paragraph_index,playback.chapter_progress.clamp(0.0,1.0),playback.reading_mode,playback.segment_index,playback.segment_time,playback.speed,Utc::now().to_rfc3339()])?;
+    state.db.lock().unwrap().execute(r#"INSERT INTO playback_state(book_id,chapter_id,paragraph_index,chapter_progress,reading_mode,segment_index,segment_time,speed,updated_at,sync_dirty,sync_mutation_id) VALUES(?,?,?,?,?,?,?,?,?,1,?)
+      ON CONFLICT(book_id) DO UPDATE SET chapter_id=excluded.chapter_id,paragraph_index=excluded.paragraph_index,chapter_progress=excluded.chapter_progress,reading_mode=excluded.reading_mode,segment_index=excluded.segment_index,segment_time=excluded.segment_time,speed=excluded.speed,updated_at=excluded.updated_at,sync_dirty=1,sync_mutation_id=excluded.sync_mutation_id"#,
+      params![playback.book_id,playback.chapter_id,playback.paragraph_index,playback.chapter_progress.clamp(0.0,1.0),playback.reading_mode,playback.segment_index,playback.segment_time,playback.speed,Utc::now().to_rfc3339(),Uuid::new_v4().to_string()])?;
     Ok(())
 }
 
@@ -1385,6 +1463,35 @@ mod tests {
         assert!(book_columns.contains(&"fingerprint".into()));
         assert!(chapter_columns.contains(&"fingerprint".into()));
     }
+
+    #[test]
+    fn sync_migration_is_idempotent() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+        init_db(&conn).unwrap();
+
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let playback_columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(playback_state)")
+            .unwrap()
+            .query_map([], |row| row.get(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+
+        assert!(tables.contains(&"paired_devices".into()));
+        assert!(tables.contains(&"sync_progress".into()));
+        assert!(tables.contains(&"sync_conflicts".into()));
+        assert!(playback_columns.contains(&"sync_dirty".into()));
+        assert!(playback_columns.contains(&"sync_base_revision".into()));
+        assert!(playback_columns.contains(&"sync_mutation_id".into()));
+    }
     #[test]
     fn imported_rows_receive_stable_fingerprints() {
         let mut conn = Connection::open_in_memory().unwrap();
@@ -1511,11 +1618,14 @@ pub fn run() {
             fs::create_dir_all(&cache_dir)?;
             let conn = Connection::open(root.join("reader.sqlite3"))?;
             init_db(&conn).map_err(|e| Box::<dyn std::error::Error>::from(e))?;
+            let db = Arc::new(Mutex::new(conn));
             app.manage(AppState {
-                db: Mutex::new(conn),
+                db: db.clone(),
                 library_dir,
                 cache_dir,
             });
+            let credentials = app.state::<PlatformCredentials>().inner().clone();
+            app.manage(SyncHostRuntime::new(db, credentials));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1523,6 +1633,12 @@ pub fn run() {
             import_book,
             platform_name,
             pick_android_book,
+            start_sync_host,
+            stop_sync_host,
+            sync_host_status,
+            create_sync_pairing_code,
+            pair_sync_host,
+            sync_progress_now,
             reparse_book,
             delete_book,
             get_chapters,

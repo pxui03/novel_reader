@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS, PRESETS } from "./types";
 import { useAdaptiveLayout } from "./hooks/useAdaptiveLayout";
 import { BottomNavigation } from "./features/navigation/BottomNavigation";
 import { NavigationRail } from "./features/navigation/NavigationRail";
+import { SyncCenter } from "./features/sync/SyncCenter";
 
 const VOICES: Voice[] = ["冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"];
 type ReadingMode = "scroll" | "page";
@@ -41,6 +42,7 @@ function App() {
   const adaptiveLayout = useAdaptiveLayout();
   const [books, setBooks] = useState<Book[]>([]);
   const [book, setBook] = useState<Book | null>(null);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [chapter, setChapter] = useState<Chapter | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -70,6 +72,7 @@ function App() {
   const pendingParagraphRef = useRef<number | null>(null);
   const suppressReadingEventsUntilRef = useRef(0);
   const saveTimer = useRef<number | undefined>(undefined);
+  const syncTimer = useRef<number | undefined>(undefined);
   const sleepTimer = useRef<number | undefined>(undefined);
   const playRun = useRef(0);
 
@@ -151,6 +154,7 @@ function App() {
   }, [segments, book, chapter, paragraphs.length, readingMode, playbackSpeed, scrollToParagraph]);
 
   const selectBook = useCallback(async (next: Book) => {
+    await backend.syncProgressNow().catch(() => undefined);
     const [items, marks, progress] = await Promise.all([
       backend.chapters(next.id), backend.bookmarks(next.id), backend.loadProgress(next.id)
     ]);
@@ -192,7 +196,11 @@ function App() {
   }, [book, chapter, readingParagraph, chapterProgress, readingMode, segmentIndex, playbackSpeed]);
 
   const saveReadingState = useCallback((overrides: Partial<PlaybackState> = {}) => {
-    const state = makePlaybackState(overrides); if (state) backend.saveProgress(state).catch(() => {});
+    const state = makePlaybackState(overrides);
+    if (state) backend.saveProgress(state).then(() => {
+      if (syncTimer.current) clearTimeout(syncTimer.current);
+      syncTimer.current = window.setTimeout(() => backend.syncProgressNow().catch(() => undefined), 2000);
+    }).catch(() => {});
   }, [makePlaybackState]);
 
   const updateVisibleParagraph = useCallback(() => {
@@ -333,7 +341,7 @@ function App() {
     window.addEventListener("keydown", keydown); return () => window.removeEventListener("keydown", keydown);
   }, [readingMode, settingsOpen, bookmarksOpen]);
 
-  useEffect(() => () => { playRun.current += 1; if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
+  useEffect(() => () => { playRun.current += 1; if (saveTimer.current) clearTimeout(saveTimer.current); if (syncTimer.current) clearTimeout(syncTimer.current); }, []);
 
   const filteredBooks = books.filter(b => `${b.title}${b.author || ""}`.toLowerCase().includes(query.toLowerCase()));
 
@@ -345,7 +353,7 @@ function App() {
         onBookmarks={() => setBookmarksOpen(true)}
         onLibrary={() => { if (book) { saveReadingState(); void refreshBooks(); setBook(null); } }}
         onSettings={() => setSettingsOpen(true)}
-        onSync={() => setStatus("正在寻找局域网设备…")}
+        onSync={() => setSyncOpen(true)}
       />
 
       <section className={`books-panel ${book ? "has-reader" : ""}`}>
@@ -401,6 +409,7 @@ function App() {
       </main> : books.length > 0 && <main className="welcome-reader"><div className="big-quote">“</div><h2>挑一本书，<br/>让文字开始呼吸。</h2><p>所有书籍与进度只保存在这台电脑上。</p></main>}
 
       {settingsOpen && <SettingsPanel settings={settings} setSettings={setSettings} hasKey={hasKey} onKeySaved={() => setHasKey(true)} onClose={() => setSettingsOpen(false)}/>} 
+      {syncOpen && <SyncCenter onClose={() => setSyncOpen(false)}/>} 
       {bookmarksOpen && <div className="modal-backdrop bookmark-backdrop" onMouseDown={e => e.currentTarget === e.target && setBookmarksOpen(false)}><section className="bookmark-sheet" role="dialog" aria-modal="true" aria-labelledby="bookmark-title">
         <header><div><p className="eyebrow">MARGINALIA</p><h2 id="bookmark-title">我的书签</h2></div><button className="icon-button" onClick={() => setBookmarksOpen(false)} aria-label="关闭书签"><X/></button></header>
         <div className="bookmark-list">{bookmarks.map(mark => { const target = chapters.find(c => c.id === mark.chapterId); return <div className="bookmark-item" key={mark.id}><button onClick={() => { if (target) chooseChapter(target, Number(mark.offset)); setBookmarksOpen(false); }}><BookmarkIcon size={16}/><span><strong>{mark.label}</strong><small>{target?.title || "章节"} · {new Date(mark.createdAt).toLocaleDateString()}</small></span></button><button className="icon-button" aria-label={`删除书签${mark.label}`} onClick={async()=>{await backend.removeBookmark(mark.id);setBookmarks(x=>x.filter(m=>m.id!==mark.id));}}><Trash2 size={16}/></button></div>; })}
@@ -413,7 +422,7 @@ function App() {
         onBookmarks={() => setBookmarksOpen(true)}
         onLibrary={() => { if (book) { saveReadingState(); void refreshBooks(); setBook(null); } }}
         onSettings={() => setSettingsOpen(true)}
-        onSync={() => setStatus("正在寻找局域网设备…")}
+        onSync={() => setSyncOpen(true)}
       />
     </div>
   );
