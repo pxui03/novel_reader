@@ -26,15 +26,17 @@ use crate::{
     models::{
         AudioEvent, Book, Bookmark, CacheStats, Chapter, ParsedBook, PlaybackState, TtsSegment,
     },
+    platform::credentials::{CredentialStore, PlatformCredentials},
 };
 
-const SERVICE_NAME: &str = "mimo-novel-reader";
+#[cfg(target_os = "windows")]
+pub(crate) const SERVICE_NAME: &str = "mimo-novel-reader";
 const KEY_ACCOUNT: &str = "mimo-api-key";
 const TTS_MODEL: &str = "mimo-v2.5-tts";
 const SEGMENT_VERSION: &str = "v2-sentence-aligned";
 
 #[derive(thiserror::Error, Debug)]
-enum AppError {
+pub(crate) enum AppError {
     #[error("文件错误：{0}")]
     Io(#[from] std::io::Error),
     #[error("数据库错误：{0}")]
@@ -44,6 +46,7 @@ enum AppError {
     #[error("网络错误：{0}")]
     Http(#[from] reqwest::Error),
     #[error("凭据库错误：{0}")]
+    #[cfg(target_os = "windows")]
     Keyring(#[from] keyring::Error),
     #[error("{0}")]
     Message(String),
@@ -58,7 +61,7 @@ impl Serialize for AppError {
     }
 }
 
-type AppResult<T> = Result<T, AppError>;
+pub(crate) type AppResult<T> = Result<T, AppError>;
 
 struct AppState {
     db: Mutex<Connection>,
@@ -595,32 +598,33 @@ fn save_settings(settings: Value, state: State<AppState>) -> AppResult<()> {
     Ok(())
 }
 
-fn credential_entry() -> AppResult<keyring::Entry> {
-    Ok(keyring::Entry::new(SERVICE_NAME, KEY_ACCOUNT)?)
-}
-
 #[tauri::command]
-fn has_api_key() -> AppResult<bool> {
-    Ok(credential_entry()?
-        .get_password()
+fn has_api_key(credentials: State<PlatformCredentials>) -> AppResult<bool> {
+    Ok(credentials
+        .get(KEY_ACCOUNT)?
         .map(|x| !x.is_empty())
         .unwrap_or(false))
 }
 
 #[tauri::command]
-fn save_api_key(api_key: String) -> AppResult<()> {
+fn save_api_key(api_key: String, credentials: State<PlatformCredentials>) -> AppResult<()> {
     if api_key.trim().len() < 10 {
         return Err(AppError::Message("API Key 格式不正确".into()));
     }
-    credential_entry()?.set_password(api_key.trim())?;
+    credentials.set(KEY_ACCOUNT, api_key.trim())?;
     Ok(())
 }
 
 #[tauri::command]
-async fn validate_api_key(api_key: Option<String>) -> AppResult<()> {
+async fn validate_api_key(
+    api_key: Option<String>,
+    credentials: State<'_, PlatformCredentials>,
+) -> AppResult<()> {
     let key = match api_key {
         Some(k) if !k.trim().is_empty() => k,
-        _ => credential_entry()?.get_password()?,
+        _ => credentials
+            .get(KEY_ACCOUNT)?
+            .ok_or_else(|| AppError::Message("请先设置 MiMo API Key".into()))?,
     };
     let response = reqwest::Client::new()
         .get("https://api.xiaomimimo.com/v1/models")
@@ -681,6 +685,7 @@ async fn synthesize_segment(
     instruction: String,
     channel: Channel<AudioEvent>,
     state: State<'_, AppState>,
+    credentials: State<'_, PlatformCredentials>,
 ) -> AppResult<()> {
     if make_cache_key(&text, &voice, &instruction) != cache_key {
         return Err(AppError::Message("缓存标识不匹配".into()));
@@ -714,9 +719,9 @@ async fn synthesize_segment(
         });
         return Ok(());
     }
-    let key = credential_entry()?
-        .get_password()
-        .map_err(|_| AppError::Message("请先设置 MiMo API Key".into()))?;
+    let key = credentials
+        .get(KEY_ACCOUNT)?
+        .ok_or_else(|| AppError::Message("请先设置 MiMo API Key".into()))?;
     let tmp_path = state.cache_dir.join(format!("{cache_key}.tmp"));
     let mut last_error = "语音生成失败".to_string();
     for attempt in 0..3 {
@@ -1428,6 +1433,7 @@ mod tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(crate::platform::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let root = app.path().app_data_dir()?;
