@@ -6,6 +6,8 @@
 
 - [使用指南](docs/USER_GUIDE.md)
 - [二次开发指南](docs/DEVELOPMENT_GUIDE.md)
+- [Android 安装指南](docs/ANDROID_INSTALL.md)
+- [局域网同步排障](docs/LAN_SYNC_TROUBLESHOOTING.md)
 
 ## 功能
 

@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "test": "vitest run --passWithNoTests",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "verify": "npm test && npm run build",
+    "android:debug": "tauri android build --debug --apk",
+    "android:release": "tauri android build --apk --aab --ci",
+    "windows:release": "tauri build --no-bundle"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.1",

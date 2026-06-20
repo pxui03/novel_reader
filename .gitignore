@@ -14,3 +14,5 @@ skills-lock.json
 *.mp3
 *.WAV
 *.wav
+*.jks
+*.keystore

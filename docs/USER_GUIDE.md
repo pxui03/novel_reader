@@ -134,6 +134,14 @@ Windows 上的应用数据通常位于：
 
 ## 11. 常见问题
 
+## Android 与局域网同步
+
+Android 10+ 使用底部导航（手机）或左侧导航（平板）。系统文档选择器导入后会保存私有副本；后台朗读由原生媒体服务维持。
+
+Windows 是同步主机，Android 是客户端。Windows 同步页开启主机并生成配对码后，Android 可自动发现或手动输入地址。同步冲突不会按时间戳静默覆盖，必须在 Android 同步页选择保留哪一端。Windows 可在同一页面撤销已配对设备。
+
+完整步骤见 [Android 安装指南](ANDROID_INSTALL.md)，网络问题见 [局域网同步排障](LAN_SYNC_TROUBLESHOOTING.md)。
+
 ### 点击播放后提示设置 API Key
 
 进入设置，重新输入并验证 Key。还需确认 Key 已开通 MiMo TTS 权限。

@@ -282,6 +282,35 @@ npm run tauri build
 
 ## 15. 当前边界
 
+## Android 开发与发布
+
+需要 Java 17、Android SDK、NDK 27、platform-tools，以及四个 Rust 目标：
+
+```powershell
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+npm run tauri -- android init
+npm run tauri -- android dev
+npm run android:debug
+```
+
+Android 原生桥位于 `src-tauri/gen/android/app/src/main/java/com/local/mimo/`，负责文档选择、Keystore 和 Media3 后台播放。同步协议位于 `src-tauri/src/sync/`，协议版本为 1；Windows 使用签名 HTTP 主机和 UDP 45873 广播发现，Android 使用 HMAC 请求并把待同步状态持久化在 SQLite。
+
+发布签名变量见 `.env.release.example`。真实 keystore 与密码不得提交：
+
+```powershell
+$env:ANDROID_KEYSTORE_PATH='C:\secure\mimo-release.jks'
+$env:ANDROID_KEYSTORE_PASSWORD='...'
+$env:ANDROID_KEY_ALIAS='mimo'
+$env:ANDROID_KEY_PASSWORD='...'
+npm run android:release
+```
+
+完整自动门禁：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/verify-release.ps1
+```
+
 - Windows 优先，其他平台未完整验收。
 - 不支持 DRM EPUB。
 - 不提供账号、云同步、音色克隆、音色设计或音频导出。
