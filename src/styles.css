@@ -174,7 +174,7 @@ button:disabled { opacity:.5;cursor:not-allowed; }
   .player-tools .sleep-select,.progress-label{display:none}
   .transport{gap:5px}.transport button{min-width:44px;min-height:44px}
   .status-toast{left:12px;right:12px;bottom:calc(72px + env(safe-area-inset-bottom));max-width:none;text-align:center}
-  .bookmark-backdrop{padding-left:0}.bookmark-sheet{width:100vw}
+  .bookmark-backdrop{padding-left:0}.bookmark-sheet{width:100vw}.bookmark-sheet>header{padding-top:env(safe-area-inset-top);height:calc(92px + env(safe-area-inset-top))}
   .settings-panel{width:100vw}
   .sync-center{width:100vw}.sync-center>header{padding-top:env(safe-area-inset-top);height:calc(82px + env(safe-area-inset-top))}.sync-scroll{padding:20px 18px calc(36px + env(safe-area-inset-bottom))}
   .settings-panel>header{padding-top:env(safe-area-inset-top);height:calc(82px + env(safe-area-inset-top))}

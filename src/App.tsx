@@ -14,6 +14,7 @@ import { BottomNavigation } from "./features/navigation/BottomNavigation";
 import { NavigationRail } from "./features/navigation/NavigationRail";
 import { SyncCenter } from "./features/sync/SyncCenter";
 import { shouldSyncOnVisibility } from "./features/sync/sync-state";
+import { performBookImport } from "./features/library/import-book";
 
 const VOICES: Voice[] = ["冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"];
 type ReadingMode = "scroll" | "page";
@@ -239,14 +240,16 @@ function App() {
   }, [chapter, readingMode, paragraphs.length, saveReadingState]);
 
   const importBook = async () => {
-    const platform = DEMO_MODE ? "other" : await backend.platformName();
-    const selected = platform === "android"
-      ? await backend.pickAndroidBook()
-      : await open({ multiple: false, filters: [{ name: "小说", extensions: ["txt", "epub"] }] });
-    if (!selected) return;
-    setBusy(true); setStatus("正在整理书页…");
-    try { const created = await backend.importBook(selected); await refreshBooks(); await selectBook(created); setStatus("已加入书架"); }
-    catch (e) { setStatus(`导入失败：${e}`); }
+    setBusy(true);
+    const created = await performBookImport(async () => {
+      const platform = DEMO_MODE ? "other" : await backend.platformName();
+      return platform === "android"
+        ? backend.pickAndroidBook()
+        : open({ multiple: false, filters: [{ name: "小说", extensions: ["txt", "epub"] }] });
+    }, backend.importBook, setStatus);
+    try {
+      if (created) { await refreshBooks(); await selectBook(created); setStatus("已加入书架"); }
+    } catch (error) { setStatus(`导入失败：${error}`); }
     finally { setBusy(false); }
   };
 

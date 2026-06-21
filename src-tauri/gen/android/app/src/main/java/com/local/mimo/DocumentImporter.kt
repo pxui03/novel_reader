@@ -17,7 +17,7 @@ class DocumentImporter(private val context: Context) {
     cleanupStaleImports()
     val displayName = displayName(uri)
     val extension = displayName.substringAfterLast('.', "").lowercase()
-    require(extension == "txt" || extension == "epub") { "Only TXT and EPUB files are supported" }
+    require(extension.isEmpty() || extension == "txt" || extension == "epub") { "Only TXT and EPUB files are supported" }
 
     val directory = File(stagingRoot, UUID.randomUUID().toString())
     check(directory.mkdirs()) { "Unable to create the import staging directory" }

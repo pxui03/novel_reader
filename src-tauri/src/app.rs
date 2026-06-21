@@ -432,11 +432,14 @@ fn import_book_bytes(
         return Err(AppError::Message("书籍文件不能超过 200 MiB".into()));
     }
     let display_path = Path::new(display_name);
-    let extension = display_path
+    let mut extension = display_path
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    if extension.is_empty() {
+        extension = if bytes.starts_with(b"PK\x03\x04") { "epub" } else { "txt" }.into();
+    }
     if extension != "txt" && extension != "epub" {
         return Err(AppError::Message("仅支持 TXT 和 EPUB".into()));
     }
@@ -1578,6 +1581,21 @@ mod tests {
             chapter_fingerprint,
             fingerprint::chapter_fingerprint(0, "Chapter", "Body")
         );
+    }
+
+    #[test]
+    fn extensionless_text_imports_as_txt() {
+        let root = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+        let book = import_book_bytes(
+            &mut conn,
+            root.path(),
+            "无后缀小说",
+            "第一章\n\n正文".as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(book.format, "txt");
     }
 
     #[test]
