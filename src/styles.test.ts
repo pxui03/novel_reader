@@ -7,3 +7,11 @@ describe("mobile safe areas", () => {
     expect(css).toMatch(/bookmark-sheet>header\{[^}]*safe-area-inset-top/);
   });
 });
+
+describe("page mode controls", () => {
+  it("uses transparent quarter-width edge zones", () => {
+    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.page-edge\{[^}]*width:25%/);
+    expect(css).not.toContain(".page-turn");
+  });
+});

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
-  Bookmark as BookmarkIcon, BookOpen, BookOpenText, ChevronLeft, ChevronRight, Clock3,
+  Bookmark as BookmarkIcon, BookOpen, BookOpenText, ChevronLeft, Clock3,
   Download, Headphones, Menu, Moon, MoreHorizontal, Pause, Play, Plus,
   RefreshCw, Rows3, Search, Settings as SettingsIcon, SkipBack, SkipForward, Sun, Trash2, Volume2, X
 } from "lucide-react";
@@ -417,8 +417,8 @@ function App() {
                 return <p data-paragraph={index} key={index} className={paragraph.startsWith("【注释】") ? "annotation" : ""}>{start >= 0 ? <>{chars.slice(0,start).join("")}<mark className="speaking-inline">{chars.slice(start,end).join("")}</mark>{chars.slice(end).join("")}</> : paragraph}</p>;
               })}
             </div>
-            {readingMode === "page" && <><button className="page-turn previous" onClick={() => turnPage(-1)} aria-label="上一页"><ChevronLeft/></button><button className="page-turn next" onClick={() => turnPage(1)} aria-label="下一页"><ChevronRight/></button></>}
           </div>
+          {readingMode === "page" && <><button className="page-edge previous" onClick={() => turnPage(-1)} aria-label="点击左侧上一页"/><button className="page-edge next" onClick={() => turnPage(1)} aria-label="点击右侧下一页"/></>}
         </article>
 
         {narrationMode && <footer className="player-bar">
