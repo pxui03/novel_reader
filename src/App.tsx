@@ -15,6 +15,7 @@ import { NavigationRail } from "./features/navigation/NavigationRail";
 import { SyncCenter } from "./features/sync/SyncCenter";
 import { shouldSyncOnVisibility } from "./features/sync/sync-state";
 import { performBookImport } from "./features/library/import-book";
+import { transientStatusDuration } from "./features/reader/status";
 
 const VOICES: Voice[] = ["冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"];
 type ReadingMode = "scroll" | "page";
@@ -115,6 +116,13 @@ function App() {
     };
     return () => { player.onEnded = undefined; };
   }, []);
+
+  useEffect(() => {
+    const delay = transientStatusDuration(status);
+    if (delay === null) return;
+    const timer = window.setTimeout(() => setStatus(""), delay);
+    return () => window.clearTimeout(timer);
+  }, [status]);
 
   const scrollToParagraph = useCallback((index: number, smooth = false, holdMs?: number) => {
     const element = document.querySelector<HTMLElement>(`[data-paragraph="${Math.max(0, index)}"]`);
@@ -429,7 +437,7 @@ function App() {
           {!bookmarks.length && <div className="empty-bookmarks"><BookmarkIcon/><p>{book ? "还没有为这本书添加书签" : "打开一本书后，可以在页顶夹入书签"}</p></div>}
         </div>
       </section></div>}
-      <div className="status-toast" role="status">{status}</div>
+      {status && <div className="status-toast" role="status">{status}</div>}
       <BottomNavigation
         bookmarksOpen={bookmarksOpen}
         onBookmarks={() => setBookmarksOpen(true)}
