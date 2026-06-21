@@ -35,6 +35,57 @@ npm run tauri build
 
 若当前终端是在安装 Rust 之前打开的，请重新打开终端，确保 `cargo` 已加入 PATH。
 
+## Android 生产构建
+
+Android 平台已经初始化在 `src-tauri/gen/android`。调试安装包可以直接构建：
+
+```powershell
+npm run android:debug
+```
+
+正式分发请构建签名后的 APK / AAB。第一次发布前先创建 release keystore，并妥善保存该文件和密码；后续更新同一个应用必须继续使用同一个 keystore。
+
+```powershell
+mkdir C:\secure
+keytool -genkeypair `
+  -v `
+  -keystore C:\secure\mimo-release.jks `
+  -alias mimo `
+  -keyalg RSA `
+  -keysize 2048 `
+  -validity 10000
+```
+
+在当前 PowerShell 会话中设置签名环境变量：
+
+```powershell
+$env:ANDROID_KEYSTORE_PATH="C:\secure\mimo-release.jks"
+$env:ANDROID_KEYSTORE_PASSWORD="你的keystore密码"
+$env:ANDROID_KEY_ALIAS="mimo"
+$env:ANDROID_KEY_PASSWORD="你的key密码"
+```
+
+然后执行生产构建：
+
+```powershell
+npm run android:release
+```
+
+该脚本会运行 `tauri android build --apk --aab --ci`，同时生成 APK 和 AAB。常见输出目录：
+
+```powershell
+src-tauri\gen\android\app\build\outputs\apk\
+src-tauri\gen\android\app\build\outputs\bundle\
+```
+
+发布前建议运行完整检查：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\verify-release.ps1
+```
+
+不要把 `*-unsigned.apk` 当作正式安装包分发。
+
 ## 首次使用
 
 1. 打开“设置”，粘贴并验证 Xiaomi MiMo API Key。
